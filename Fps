@@ -1,0 +1,516 @@
+-- Delta Script Hub tik tok:sm48m1 (Final: ESP só Highlight + Aimbot FOV Invisível + Menu Toggle)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local CoreGui = game:GetService("CoreGui")
+
+local function getGuiParent()
+    local ok, res = pcall(function()
+        return gethui and gethui()
+    end)
+    if ok and res then return res end
+    return CoreGui
+end
+
+local GuiParent = getGuiParent()
+if GuiParent:FindFirstChild("DeltaEspAimUI") then
+    GuiParent.DeltaEspAimUI:Destroy()
+end
+
+local function getCamera()
+    return workspace.CurrentCamera
+end
+
+local function isTeammate(player)
+    if not player.Team or not LocalPlayer.Team then return false end
+    return player.Team == LocalPlayer.Team
+end
+
+-- ================= MÓDULO ESP NATIVO (Só Highlight) =================
+local ESP = {
+    Enabled = false,
+    TeamCheck = false,
+    ShowDistance = false, -- mude para true se quiser ver [Xm]
+    MaxDistance = 2000,
+    EnemyColor = Color3.fromRGB(255, 70, 70),
+    TeamColor = Color3.fromRGB(70, 170, 255),
+    Visuals = {},
+    LoopConn = nil,
+    PlayerConns = {}
+}
+
+local function clearPlayerESP(player)
+    local data = ESP.Visuals[player]
+    if not data then return end
+    for _, conn in ipairs(data.Connections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    if data.Highlight then pcall(function() data.Highlight:Destroy() end) end
+    if data.Billboard then pcall(function() data.Billboard:Destroy() end) end
+    ESP.Visuals[player] = nil
+end
+
+local function attachToCharacter(player, char)
+    local data = ESP.Visuals[player]
+    if not data or not char then return end
+
+    if data.Highlight then pcall(function() data.Highlight:Destroy() end) end
+    if data.Billboard then pcall(function() data.Billboard:Destroy() end) end
+
+    local root = char:WaitForChild("HumanoidRootPart", 5)
+    local head = char:WaitForChild("Head", 5)
+    if not root then return end
+
+    local hl = Instance.new("Highlight")
+    hl.Name = "DeltaESP_HL"
+    hl.Adornee = char
+    hl.FillTransparency = 0.72
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = GuiParent
+
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "DeltaESP_BB"
+    bb.Adornee = head or root
+    bb.AlwaysOnTop = true
+    bb.Size = UDim2.fromOffset(90, 18)
+    bb.StudsOffset = Vector3.new(0, 2.2, 0)
+    bb.MaxDistance = ESP.MaxDistance
+    bb.Parent = GuiParent
+
+    local distLbl = Instance.new("TextLabel")
+    distLbl.Parent = bb
+    distLbl.BackgroundTransparency = 1
+    distLbl.Size = UDim2.fromScale(1, 1)
+    distLbl.Font = Enum.Font.Gotham
+    distLbl.TextSize = 11
+    distLbl.TextStrokeTransparency = 0.2
+    distLbl.TextColor3 = Color3.fromRGB(235, 235, 235)
+    distLbl.Text = "[0m]"
+
+    data.Highlight = hl
+    data.Billboard = bb
+    data.DistLabel = distLbl
+end
+
+local function setupPlayerESP(player)
+    if player == LocalPlayer or ESP.Visuals[player] then return end
+
+    local data = { Connections = {} }
+    ESP.Visuals[player] = data
+
+    if player.Character then
+        task.spawn(attachToCharacter, player, player.Character)
+    end
+
+    table.insert(data.Connections, player.CharacterAdded:Connect(function(char)
+        if ESP.Enabled then
+            task.spawn(attachToCharacter, player, char)
+        end
+    end))
+end
+
+local function updateESP()
+    local cam = getCamera()
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local originPos = myRoot and myRoot.Position or (cam and cam.CFrame.Position or Vector3.zero)
+
+    for player, data in pairs(ESP.Visuals) do
+        local char = player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+
+        local teammate = isTeammate(player)
+        local valid = ESP.Enabled and char and hum and root and hum.Health > 0 and not (ESP.TeamCheck and teammate)
+
+        local dist = root and (root.Position - originPos).Magnitude or math.huge
+        if valid and dist > ESP.MaxDistance then
+            valid = false
+        end
+
+        local color = teammate and ESP.TeamColor or ESP.EnemyColor
+
+        if data.Highlight then
+            data.Highlight.Enabled = valid
+            data.Highlight.Adornee = char
+            data.Highlight.FillColor = color
+            data.Highlight.OutlineColor = color
+        end
+
+        if data.Billboard then
+            local showBb = valid and ESP.ShowDistance
+            data.Billboard.Enabled = showBb
+            data.Billboard.Adornee = (char and char:FindFirstChild("Head")) or root
+            if showBb and data.DistLabel then
+                data.DistLabel.Text = string.format("[%dm]", math.floor(dist))
+            end
+        end
+    end
+end
+
+function ESP:Toggle(state)
+    self.Enabled = state
+    if state then
+        for _, p in ipairs(Players:GetPlayers()) do
+            setupPlayerESP(p)
+        end
+        if #self.PlayerConns == 0 then
+            table.insert(self.PlayerConns, Players.PlayerAdded:Connect(setupPlayerESP))
+            table.insert(self.PlayerConns, Players.PlayerRemoving:Connect(clearPlayerESP))
+        end
+        if not self.LoopConn then
+            self.LoopConn = RunService.Heartbeat:Connect(updateESP)
+        end
+    else
+        for _, data in pairs(self.Visuals) do
+            if data.Highlight then data.Highlight.Enabled = false end
+            if data.Billboard then data.Billboard.Enabled = false end
+        end
+    end
+end
+
+function ESP:Destroy()
+    self.Enabled = false
+    if self.LoopConn then self.LoopConn:Disconnect(); self.LoopConn = nil end
+    for _, c in ipairs(self.PlayerConns) do c:Disconnect() end
+    table.clear(self.PlayerConns)
+    for player in pairs(self.Visuals) do
+        clearPlayerESP(player)
+    end
+end
+
+-- ================= MÓDULO AIMBOT =================
+local Aimbot = {
+    Enabled = false,
+    LockActive = false,
+    HoldingRMB = false,
+    TeamCheck = false,
+    WallCheck = true,
+    ShowFOV = false,
+    FOVRadius = 140,
+    Smoothness = 0.35,
+    TargetPart = "Head",
+    MaxDistance = 2000,
+    FOVGuiFrame = nil,
+    Connections = {},
+    Bound = false
+}
+
+local function getAimCenter()
+    local cam = getCamera()
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    return Vector2.new(math.round(vp.X * 0.5), math.round(vp.Y * 0.5))
+end
+
+local function ensureFOV(screenGui)
+    if screenGui and not Aimbot.FOVGuiFrame then
+        local ring = Instance.new("Frame")
+        ring.Name = "FOVRing"
+        ring.Parent = screenGui
+        ring.AnchorPoint = Vector2.new(0.5, 0.5)
+        ring.Position = UDim2.fromScale(0.5, 0.5)
+        ring.Size = UDim2.fromOffset(Aimbot.FOVRadius * 2, Aimbot.FOVRadius * 2)
+        ring.BackgroundTransparency = 1
+        ring.Visible = false
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(1, 0)
+        corner.Parent = ring
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(255, 255, 255)
+        stroke.Thickness = 1.5
+        stroke.Transparency = 0.2
+        stroke.Parent = ring
+
+        Aimbot.FOVGuiFrame = ring
+    end
+end
+
+local function isVisible(targetPart, character)
+    if not Aimbot.WallCheck then return true end
+    local cam = getCamera()
+    if not cam then return false end
+
+    local origin = cam.CFrame.Position
+    local dir = targetPart.Position - origin
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { LocalPlayer.Character, character, cam }
+
+    return workspace:Raycast(origin, dir, params) == nil
+end
+
+local function getClosestTarget(center)
+    local cam = getCamera()
+    if not cam then return nil end
+
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local originPos = myRoot and myRoot.Position or cam.CFrame.Position
+
+    local bestPart = nil
+    local bestDist = Aimbot.FOVRadius
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        if Aimbot.TeamCheck and isTeammate(player) then continue end
+
+        local char = player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local part = char and (char:FindFirstChild(Aimbot.TargetPart) or char:FindFirstChild("HumanoidRootPart"))
+
+        if not (char and hum and root and part and hum.Health > 0) then continue end
+        if (root.Position - originPos).Magnitude > Aimbot.MaxDistance then continue end
+
+        local vp, onScreen = cam:WorldToViewportPoint(part.Position)
+        if not onScreen or vp.Z <= 0 then continue end
+
+        local d = (Vector2.new(vp.X, vp.Y) - center).Magnitude
+        if d <= bestDist and isVisible(part, char) then
+            bestDist = d
+            bestPart = part
+        end
+    end
+
+    return bestPart
+end
+
+local function stepAimbot()
+    local cam = getCamera()
+    if not cam then return end
+
+    local center = getAimCenter()
+
+    if Aimbot.FOVGuiFrame then
+        Aimbot.FOVGuiFrame.Size = UDim2.fromOffset(Aimbot.FOVRadius * 2, Aimbot.FOVRadius * 2)
+        Aimbot.FOVGuiFrame.Visible = Aimbot.Enabled and Aimbot.ShowFOV
+    end
+
+    if not Aimbot.Enabled then return end
+    if not (Aimbot.HoldingRMB or Aimbot.LockActive) then return end
+
+    local target = getClosestTarget(center)
+    if not target then return end
+
+    local current = cam.CFrame
+    local goal = CFrame.new(current.Position, target.Position)
+    cam.CFrame = current:Lerp(goal, math.clamp(Aimbot.Smoothness, 0.05, 1))
+end
+
+function Aimbot:Toggle(state, screenGui)
+    self.Enabled = state
+    ensureFOV(screenGui)
+
+    if state and not self.Bound then
+        self.Bound = true
+        table.insert(self.Connections, UserInputService.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                self.HoldingRMB = true
+            end
+        end))
+        table.insert(self.Connections, UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                self.HoldingRMB = false
+            end
+        end))
+        RunService:BindToRenderStep("DeltaAimbotStep", Enum.RenderPriority.Camera.Value + 1, stepAimbot)
+    elseif not state then
+        self.HoldingRMB = false
+        self.LockActive = false
+        if self.FOVGuiFrame then self.FOVGuiFrame.Visible = false end
+    end
+end
+
+function Aimbot:Destroy()
+    self.Enabled = false
+    self.HoldingRMB = false
+    self.LockActive = false
+    if self.Bound then
+        pcall(function() RunService:UnbindFromRenderStep("DeltaAimbotStep") end)
+        self.Bound = false
+    end
+    for _, c in ipairs(self.Connections) do c:Disconnect() end
+    table.clear(self.Connections)
+    if self.FOVGuiFrame then self.FOVGuiFrame:Destroy(); self.FOVGuiFrame = nil end
+end
+
+-- ================= INTERFACE =================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "DeltaEspAimUI"
+ScreenGui.Parent = GuiParent
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+
+local MenuBtn = Instance.new("TextButton")
+MenuBtn.Name = "MenuToggleBtn"
+MenuBtn.Parent = ScreenGui
+MenuBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+MenuBtn.Position = UDim2.new(0.03, 0, 0.22, 0)
+MenuBtn.Size = UDim2.new(0, 88, 0, 36)
+MenuBtn.Font = Enum.Font.GothamBold
+MenuBtn.Text = "MENU: ON"
+MenuBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MenuBtn.TextSize = 12
+MenuBtn.Active = true
+MenuBtn.Draggable = true
+Instance.new("UICorner", MenuBtn).CornerRadius = UDim.new(0, 8)
+
+local menuStroke = Instance.new("UIStroke")
+menuStroke.Color = Color3.fromRGB(80, 140, 230)
+menuStroke.Thickness = 1.2
+menuStroke.Parent = MenuBtn
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+MainFrame.Position = UDim2.new(0.5, -130, 0.5, -138)
+MainFrame.Size = UDim2.new(0, 260, 0, 276)
+MainFrame.Active = true
+MainFrame.Draggable = true
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel")
+Title.Parent = MainFrame
+Title.BackgroundColor3 = Color3.fromRGB(42, 42, 52)
+Title.Size = UDim2.new(1, 0, 0, 36)
+Title.Font = Enum.Font.GothamBold
+Title.Text = "ESP & Aimbot"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 14
+Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 8)
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Parent = Title
+MinBtn.BackgroundTransparency = 1
+MinBtn.Position = UDim2.new(1, -66, 0, 0)
+MinBtn.Size = UDim2.new(0, 32, 1, 0)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+MinBtn.TextSize = 18
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Parent = Title
+CloseBtn.BackgroundTransparency = 1
+CloseBtn.Position = UDim2.new(1, -34, 0, 0)
+CloseBtn.Size = UDim2.new(0, 34, 1, 0)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+CloseBtn.TextSize = 14
+
+local LockBtn = Instance.new("TextButton")
+LockBtn.Parent = ScreenGui
+LockBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+LockBtn.Position = UDim2.new(0.76, 0, 0.55, 0)
+LockBtn.Size = UDim2.new(0, 74, 0, 38)
+LockBtn.Font = Enum.Font.GothamBold
+LockBtn.Text = "LOCK: OFF"
+LockBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+LockBtn.TextSize = 12
+LockBtn.Active = true
+LockBtn.Draggable = true
+LockBtn.Visible = false
+Instance.new("UICorner", LockBtn).CornerRadius = UDim.new(0, 8)
+
+local function makeBtn(text, y)
+    local b = Instance.new("TextButton")
+    b.Parent = MainFrame
+    b.BackgroundColor3 = Color3.fromRGB(60, 120, 200)
+    b.Position = UDim2.new(0.08, 0, 0, y)
+    b.Size = UDim2.new(0.84, 0, 0, 36)
+    b.Font = Enum.Font.Gotham
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.TextSize = 13
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+
+local EspBtn  = makeBtn("Ativar ESP", 46)
+local AimBtn  = makeBtn("Ativar Aimbot", 90)
+local TeamBtn = makeBtn("Team Check: OFF", 134)
+local WallBtn = makeBtn("Wall Check: ON", 178)
+local FovBtn  = makeBtn("FOV Visual: OFF", 222)
+
+TeamBtn.BackgroundColor3 = Color3.fromRGB(90, 90, 105)
+WallBtn.BackgroundColor3 = Color3.fromRGB(50, 180, 90)
+FovBtn.BackgroundColor3 = Color3.fromRGB(90, 90, 105)
+
+local menuOpen = true
+local function setMenuVisible(state)
+    menuOpen = state
+    MainFrame.Visible = state
+    MenuBtn.Text = state and "MENU: ON" or "MENU: OFF"
+    MenuBtn.BackgroundColor3 = state and Color3.fromRGB(38, 38, 48) or Color3.fromRGB(60, 120, 200)
+end
+
+MenuBtn.MouseButton1Click:Connect(function()
+    setMenuVisible(not menuOpen)
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+    setMenuVisible(false)
+end)
+
+local espOn, aimOn = false, false
+
+EspBtn.MouseButton1Click:Connect(function()
+    espOn = not espOn
+    ESP:Toggle(espOn)
+    EspBtn.Text = espOn and "ESP: ON" or "Ativar ESP"
+    EspBtn.BackgroundColor3 = espOn and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(60, 120, 200)
+end)
+
+AimBtn.MouseButton1Click:Connect(function()
+    aimOn = not aimOn
+    Aimbot:Toggle(aimOn, ScreenGui)
+    LockBtn.Visible = aimOn
+    if not aimOn then
+        LockBtn.Text = "LOCK: OFF"
+        LockBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+    end
+    AimBtn.Text = aimOn and "Aimbot: ON" or "Ativar Aimbot"
+    AimBtn.BackgroundColor3 = aimOn and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(60, 120, 200)
+end)
+
+LockBtn.MouseButton1Click:Connect(function()
+    if not Aimbot.Enabled then return end
+    Aimbot.LockActive = not Aimbot.LockActive
+    LockBtn.Text = Aimbot.LockActive and "LOCK: ON" or "LOCK: OFF"
+    LockBtn.BackgroundColor3 = Aimbot.LockActive and Color3.fromRGB(220, 60, 60) or Color3.fromRGB(40, 40, 48)
+end)
+
+TeamBtn.MouseButton1Click:Connect(function()
+    local nextState = not ESP.TeamCheck
+    ESP.TeamCheck = nextState
+    Aimbot.TeamCheck = nextState
+    TeamBtn.Text = nextState and "Team Check: ON" or "Team Check: OFF"
+    TeamBtn.BackgroundColor3 = nextState and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(90, 90, 105)
+end)
+
+WallBtn.MouseButton1Click:Connect(function()
+    Aimbot.WallCheck = not Aimbot.WallCheck
+    WallBtn.Text = Aimbot.WallCheck and "Wall Check: ON" or "Wall Check: OFF"
+    WallBtn.BackgroundColor3 = Aimbot.WallCheck and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(90, 90, 105)
+end)
+
+FovBtn.MouseButton1Click:Connect(function()
+    Aimbot.ShowFOV = not Aimbot.ShowFOV
+    if Aimbot.FOVGuiFrame then
+        Aimbot.FOVGuiFrame.Visible = Aimbot.Enabled and Aimbot.ShowFOV
+    end
+    FovBtn.Text = Aimbot.ShowFOV and "FOV Visual: ON" or "FOV Visual: OFF"
+    FovBtn.BackgroundColor3 = Aimbot.ShowFOV and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(90, 90, 105)
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    ESP:Destroy()
+    Aimbot:Destroy()
+    ScreenGui:Destroy()
+end)
